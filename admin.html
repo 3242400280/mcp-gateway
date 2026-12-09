@@ -1,0 +1,233 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>小助手管理</title>
+<style>
+:root{--bg:#f6f6f4;--card:#fff;--tx:#222;--sub:#777;--line:#e4e4e0;--ac:#3b82c4;--ok:#2e9e5b;--bad:#d04a4a}
+@media (prefers-color-scheme:dark){:root{--bg:#161618;--card:#212124;--tx:#eee;--sub:#999;--line:#333;--ac:#6aa9e0;--ok:#4cc27f;--bad:#e86a6a}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--tx);font:15px/1.5 -apple-system,"PingFang SC","Noto Sans SC",sans-serif;padding:14px;max-width:560px;margin:auto}
+h1{font-size:18px;margin:6px 0 12px}h2{font-size:14px;color:var(--sub);margin:20px 0 8px;font-weight:600}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px;margin-bottom:10px}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.tag{font-size:12px;padding:1px 8px;border-radius:99px;background:var(--ac);color:#fff}
+.sub{color:var(--sub);font-size:13px;word-break:break-all}
+button{border:1px solid var(--line);background:var(--card);color:var(--tx);border-radius:8px;padding:6px 12px;font-size:14px}
+button.p{background:var(--ac);border-color:var(--ac);color:#fff}button.d{color:var(--bad)}
+input,select{width:100%;padding:9px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--tx);font-size:15px;margin:4px 0}
+label{font-size:13px;color:var(--sub)}
+.chk{display:flex;gap:6px;align-items:center;font-size:14px;color:var(--tx);margin:3px 0}.chk input{width:auto;margin:0}
+.ok{color:var(--ok)}.bad{color:var(--bad)}
+.msg{min-height:20px;font-size:13px;margin-top:6px}
+details.fold>summary{cursor:pointer;list-style:none;display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+details.fold>summary::-webkit-details-marker{display:none}
+details.fold>summary::before{content:"▸";opacity:.6}
+details.fold[open]>summary::before{content:"▾"}
+details.fold>*:not(summary){margin-top:8px}
+details.outer>summary{font-weight:600}
+</style>
+</head>
+<body>
+<h1>小助手管理</h1>
+<div class="card" id="cur">加载中…</div>
+
+<h2>模型预设（点“设为当前”即可切换）</h2>
+<div id="list"></div>
+
+<div class="card">
+  <label class="row"><input type="checkbox" id="fb" style="width:auto"> 额度用完或失效时，自动换用下一个预设</label>
+</div>
+
+<h2 id="ftitle">添加预设</h2>
+<div class="card">
+  <label>名称</label><input id="f_name" placeholder="例如：硅基 V3.2">
+  <label>接口地址</label><input id="f_url" value="https://api.siliconflow.cn/v1">
+  <label>模型名</label><input id="f_model" list="mlist" placeholder="deepseek-ai/DeepSeek-V3.2"><datalist id="mlist"></datalist><div class="row" style="margin-top:6px"><button id="pull" type="button">拉取模型</button></div><div class="msg" id="pmsg"></div>
+  <label>Key（编辑时留空表示不改；这个地址已添加过的话，留空会沿用已存的 Key）</label><input id="f_key" type="password" autocomplete="off">
+  <div class="row" style="margin-top:8px"><button class="p" id="save">保存</button><button id="cancel">清空</button></div>
+  <div class="msg" id="fmsg"></div>
+</div>
+
+<h2>MCP 服务（工具来源）</h2>
+<div id="dslist"></div>
+<h2 id="dtitle">添加 MCP</h2>
+<div class="card">
+  <label>名称（英文/数字/下划线，例如 besideyou）</label><input id="d_name" autocapitalize="off">
+  <label>备注名（可选，中文也行，只显示在这个页面上）</label><input id="d_label"><label>地址（以 http 开头，带密钥的整条贴进来）</label><input id="d_url" placeholder="https://…/mcp">
+  <label>传输方式</label>
+  <select id="d_tr"><option value="auto" selected>自动（先 http，不行再 sse，推荐）</option><option value="http">http（streamable，大多数是这个）</option><option value="sse">sse（地址以 /sse 结尾的选这个）</option></select>
+  <label>Authorization 请求头（可选，例如 Bearer xxxx；编辑时留空表示不改）</label><input id="d_auth" type="password" autocomplete="off">
+  <div class="row" style="margin-top:8px"><button class="p" id="d_save">保存</button><button id="d_cancel">清空</button></div>
+  <div class="msg" id="d_msg"></div>
+</div>
+
+<h2>每个入口能用哪些 MCP</h2>
+<div id="exlist"></div>
+<div class="sub">选“全部”后，以后新添加的 MCP 会自动包含，不用再改。入口名字、说明改动需要在 config.yaml 里改并重启。</div>
+
+<h2>最近调用</h2>
+<div id="recent"></div>
+
+<script>
+const $=s=>document.querySelector(s);
+const api=async(p,b)=>{const r=await fetch('/admin/api/'+p,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b||{})});if(r.status===401){location.reload();return{ok:false,error:'登录已失效'}}return r.json()};
+function el(t,props,...kids){const e=document.createElement(t);Object.assign(e,props||{});kids.forEach(k=>e.append(k));return e}
+let editId=null, editDs=null;
+function renderRecent(s){
+  $('#recent').replaceChildren(...(s.recent.length?s.recent.map(r=>el('div',{className:'card'},
+    el('div',{className:'row'},el('span',{className:r.ok?'ok':'bad'},r.ok?'成功':'未调用工具/出错'),el('span',{className:'sub'},r.t+'　'+r.tool+'　'+r.secs+'s')),
+    el('div',{},r.task),el('div',{className:'sub'},'模型：'+r.model+(r.used.length?'　工具：'+r.used.join('、'):'')+(r.err?'　'+r.err:'')))):[el('div',{className:'sub'},'还没有调用记录')]));
+}
+function renderPresets(s){
+  const a=s.presets.find(p=>p.id===s.active);
+  $('#cur').replaceChildren(el('div',{},'当前使用：',el('b',{},a?a.name:'-')),el('div',{className:'sub'},a?a.model:''));
+  $('#fb').checked=s.fallback;
+  $('#list').replaceChildren(...s.presets.map(p=>{
+    const res=el('div',{className:'msg'});
+    return el('div',{className:'card'},
+      el('div',{className:'row'},el('b',{},p.name),p.id===s.active?el('span',{className:'tag'},'当前'):''),
+      el('div',{className:'sub'},p.model),el('div',{className:'sub'},p.base_url+'　Key：'+p.key),
+      el('div',{className:'row',style:'margin-top:8px'},
+        p.id===s.active?'':el('button',{className:'p',onclick:async()=>{await api('active',{id:p.id});load()}},'设为当前'),
+        el('button',{onclick:async()=>{res.className='msg';res.textContent='测试中…';const r=await api('test',{id:p.id});
+          if(!r.ok){res.className='msg bad';res.textContent='失败：'+r.error}
+          else{res.className='msg '+(r.tool_ok?'ok':'bad');res.textContent=(r.tool_ok?'可用，能调用工具':'能连通，但没调用工具（不适合当小助手）')+'　'+r.ms+'ms'}}},'测试'),
+        el('button',{onclick:()=>{editId=p.id;$('#f_name').value=p.name;$('#f_url').value=p.base_url;$('#f_model').value=p.model;$('#f_key').value='';$('#ftitle').textContent='编辑预设';$('#f_name').scrollIntoView()}},'编辑'),
+        el('button',{className:'d',onclick:async()=>{if(confirm('删除“'+p.name+'”？')){const r=await api('delete',{id:p.id});if(!r.ok)alert(r.error);load()}}},'删除')),
+      res)}));
+}
+function renderDs(s){
+  $('#dslist').replaceChildren(...(s.downstream.length?s.downstream.map(d=>{
+    const res=el('div',{className:'msg'});
+    return el('div',{className:'card'},
+      el('div',{className:'row'},el('b',{},d.label||d.name),el('span',{className:'sub'},d.transport),
+        el('span',{className:d.connected?'ok':'sub'},d.connected?('已连接 · '+d.tools+' 个工具'):'未连接（用到时才连）')),
+      el('div',{className:'sub'},d.url+(d.auth?'　已设请求头':'')),
+      el('div',{className:'row',style:'margin-top:8px'},
+        el('button',{onclick:async()=>{res.className='msg';res.textContent='连接中…';const r=await api('ds_test',{name:d.name});
+          if(r.ok){res.className='msg ok';res.textContent='连接成功，'+r.tools.length+' 个工具：'+r.tools.join('、')}
+          else{res.className='msg bad';res.textContent='失败：'+r.error}}},'测试连接'),
+        el('button',{onclick:()=>{editDs=d.name;$('#d_name').value=d.name;$('#d_label').value=d.label||d.name;$('#d_url').value=d.full_url||'';$('#d_url').placeholder='留空表示不改地址（当前 '+d.url+'）';$('#d_tr').value=d.transport;$('#d_auth').value=d.auth_val||'';$('#dtitle').textContent='编辑 MCP';$('#d_name').scrollIntoView()}},'编辑'),
+        el('button',{className:'d',onclick:async()=>{if(confirm('删除“'+d.name+'”？')){await api('ds_delete',{name:d.name});load()}}},'删除')),
+      res)}):[el('div',{className:'sub'},'还没有 MCP')]));
+}
+const OPEN=new Set();
+(function(){const h=document.querySelector('h1,h2');if(!h)return;const b=document.createElement('button');b.textContent='退出登录';b.style.cssText='margin-left:12px;font-size:13px;padding:4px 10px';b.onclick=async()=>{await fetch('/admin/logout',{method:'POST'});location.reload()};h.appendChild(b)})();
+(function(){
+  const n=$('#d_name'), l=$('#d_label');
+  const nl=n.previousElementSibling, ll=l.previousElementSibling;
+  if(nl&&nl.tagName==='LABEL')nl.style.display='none';
+  n.style.display='none';
+  if(ll&&ll.tagName==='LABEL')ll.textContent='名称（随便写，中文也行）';
+})();
+function mkFold(key,cls){
+  const d=document.createElement('details');
+  d.className=cls;
+  d.open=OPEN.has(key);
+  d.addEventListener('toggle',()=>{if(d.open)OPEN.add(key);else OPEN.delete(key)});
+  return d;
+}
+function foldify(box,prefix,label){
+  const cards=[...box.children].filter(c=>c.classList.contains('card'));
+  if(!cards.length)return;
+  const inner=cards.map((c,i)=>{
+    const head=c.firstElementChild;
+    const b=head&&head.querySelector('b');
+    const d=mkFold(prefix+':'+(b?b.textContent:i),'card fold');
+    const sm=document.createElement('summary');
+    if(head)sm.append(...head.childNodes);
+    d.append(sm,...[...c.children].slice(1));
+    return d;
+  });
+  const outer=mkFold('outer-'+prefix,'card fold outer');
+  const os=document.createElement('summary');
+  os.textContent=label+'（'+cards.length+'）';
+  outer.append(os,...inner);
+  box.replaceChildren(outer);
+}
+const _rr=renderRecent;
+renderRecent=function(s){
+  _rr(s);
+  const box=$('#recent');
+  const cards=[...box.children].filter(c=>c.classList&&c.classList.contains('card'));
+  if(!cards.length)return;
+  const inner=cards.map((c,i)=>{
+    const head=c.firstElementChild;
+    const r=s.recent[i]||{};
+    const d=mkFold('r:'+r.t+':'+i,'card fold');
+    const sm=document.createElement('summary');
+    if(head)sm.append(...head.childNodes);
+    const t=document.createElement('span');
+    t.className='sub';
+    t.textContent=(r.task||'').slice(0,18)+((r.task||'').length>18?'…':'');
+    sm.append(t);
+    d.append(sm,...[...c.children].slice(1));
+    const body=r.out||'';
+    if(body||r.err){
+      const x=document.createElement('div');
+      x.style.cssText='white-space:pre-wrap;word-break:break-all;margin-top:8px;padding:8px 10px;border-radius:8px;background:rgba(128,128,128,.12);font-size:13px';
+      x.textContent=(r.ok?'返回结果：':'出错内容：')+'\n'+(body||r.err);
+      d.append(x);
+    }
+    return d;
+  });
+  const outer=mkFold('outer-r','card fold outer');
+  const os=document.createElement('summary');
+  os.textContent='最近调用（'+cards.length+'）';
+  outer.append(os,...inner);
+  box.replaceChildren(outer);
+};
+const _rp=renderPresets,_rd=renderDs;
+renderPresets=function(s){_rp(s);foldify($('#list'),'p','模型预设')};
+renderDs=function(s){_rd(s);foldify($('#dslist'),'d','MCP 服务')};
+function renderExpose(s){
+  const names=s.downstream.map(d=>d.name);
+  const tt=el('input',{type:'number',min:10,max:900,value:s.tool_timeout||60,style:'width:80px'});
+  const mo=el('input',{type:'number',min:10,max:900,value:s.model_timeout||60,style:'width:80px'});
+  const mt=el('input',{type:'number',min:1,max:50,value:s.max_turns||8,style:'width:80px'});
+  const mtCard=el('div',{className:'card'},el('div',{className:'sub'},'小助手最多来回几轮（1-50，保存后下一次任务生效）'),mt,el('div',{className:'sub'},'单个工具最长等待秒数（10-900）'),tt,el('div',{className:'sub'},'模型单次回复最长等待秒数（10-900）'),mo,el('button',{onclick:async()=>{await api('limits',{max_turns:parseInt(mt.value)||8,tool_timeout:parseInt(tt.value)||60,model_timeout:parseInt(mo.value)||60});load()}},'保存'));
+  $('#exlist').replaceChildren(...s.expose.map(x=>{
+    const all=x.servers==='*'||(Array.isArray(x.servers)&&x.servers.includes('*'));
+    const cur=Array.isArray(x.servers)?x.servers:[];
+    const save=async v=>{await api('expose',{name:x.name,servers:v});load()};
+    const box=(label,checked,fn)=>el('label',{className:'chk'},el('input',{type:'checkbox',checked:checked,onchange:e=>fn(e.target.checked)}),label);
+    const kids=[el('div',{},el('b',{},x.name)),el('div',{className:'sub'},x.description),
+      box('全部 MCP（新增的自动包含）',all,c=>save(c?'*':names.slice()))];
+    if(!all)names.forEach(n=>kids.push(box(n,cur.includes(n),c=>save(c?cur.concat([n]):cur.filter(y=>y!==n)))));
+    const ta=el('textarea',{rows:8,value:x.prompt||'',style:'width:100%;box-sizing:border-box'});
+    const sug='你是执行助手。收到任务后必须实际调用工具完成，禁止编造结果。整件事从头做到尾：需要多步就连续调用工具，不要中途停下来提问或汇报，全部做完后一次性用简洁中文汇报。某一步失败就换个办法再试，实在做不到再说明原因。';
+    kids.push(el('div',{className:'sub'},'小助手指令（保存后下一次任务立刻生效）'),ta,
+      el('button',{onclick:()=>{ta.value=sug}},'填入建议内容'),
+      el('button',{onclick:async()=>{await api('expose',{name:x.name,prompt:ta.value});load()}},'保存指令'));
+    return el('div',{className:'card'},...kids)}),mtCard);
+}
+async function load(){
+  const s=await api('state');
+  renderPresets(s);renderDs(s);renderExpose(s);renderRecent(s);
+}
+$('#fb').onchange=async e=>{await api('fallback',{enabled:e.target.checked})};
+$('#save').onclick=async()=>{
+  const r=await api('preset',{id:editId,name:$('#f_name').value,base_url:$('#f_url').value,model:$('#f_model').value,api_key:$('#f_key').value});
+  $('#fmsg').className='msg '+(r.ok?'ok':'bad');$('#fmsg').textContent=r.ok?'已保存':r.error;
+  if(r.ok){clear();load()}};
+function clear(){editId=null;['#f_name','#f_model','#f_key'].forEach(i=>$(i).value='');$('#ftitle').textContent='添加预设'}
+$('#pull').onclick=async()=>{
+  $('#pmsg').className='msg';$('#pmsg').textContent='拉取中…';
+  const r=await api('models',{id:editId,base_url:$('#f_url').value,api_key:$('#f_key').value});
+  $('#pmsg').className='msg '+(r.ok?'ok':'bad');
+  if(r.ok){$('#mlist').replaceChildren(...r.models.map(m=>{const o=document.createElement('option');o.value=m;return o}));
+    $('#pmsg').textContent='拉到 '+r.models.length+' 个模型，点上面的模型名输入框选择'}
+  else $('#pmsg').textContent=r.error};
+$('#cancel').onclick=clear;
+$('#d_save').onclick=async()=>{
+  const r=await api('ds_save',{orig:editDs,name:editDs||('mcp_'+Math.random().toString(16).slice(2,8)),label:$('#d_label').value,url:$('#d_url').value,transport:$('#d_tr').value,auth:$('#d_auth').value});
+  $('#d_msg').className='msg '+(r.ok?'ok':'bad');$('#d_msg').textContent=r.ok?'已保存':r.error;
+  if(r.ok){dclear();load()}};
+function dclear(){editDs=null;['#d_name','#d_label','#d_url','#d_auth'].forEach(i=>$(i).value='');$('#d_url').placeholder='https://…/mcp';$('#dtitle').textContent='添加 MCP'}
+$('#d_cancel').onclick=dclear;
+load();setInterval(async()=>{if(!document.hidden)renderRecent(await api('state'))},15000);
+</script>
+</body>
+</html>

@@ -1,0 +1,33 @@
+# 密钥全部用环境变量（pm2 启动时设置），不要直接写在这个文件里
+server:
+  name: mcp-helper
+  host: 172.17.0.1        # docker 网关地址：AstrBot 容器和本机能访问，外网不能。端口被占用时改 port
+  port: 8780
+  api_key: ${GATEWAY_KEY}        # MCP 接口的访问密钥
+  admin_password: ${ADMIN_PASSWORD}   # 管理页 /admin 的密码
+
+# 模型预设不在这里配：第一次启动后打开管理页，自己新建预设（接口地址、Key、模型名）
+
+limits:
+  max_turns: 8            # 小助手最多来回几轮
+  tool_timeout: 60        # 单次工具调用超时（秒）
+  max_result_chars: 6000  # 单次工具返回最多留多少字
+
+# 下面的 downstream 和 expose 只在第一次启动时读取；之后增删 MCP、改入口都在管理页里做
+# 下游 MCP 留空，启动后到管理页自己添加。格式参考：
+#   名字:
+#     url: https://...
+#     transport: http      # 或 sse，不支持 stdio（stdio 的先用 supergateway 转成 http）
+#     headers: {}
+downstream: {}
+
+# 对外只暴露一个入口 delegate，可用所有已添加的 MCP
+expose:
+  - name: delegate
+    description: 需要外部工具的任务都交给它（可用所有已添加的 MCP）。把任务写完整，包括对象、地点、要求。
+    servers: ["*"]      # * 表示所有已添加的 MCP，新增的自动包含
+    prompt: |
+      你是工具助手。必须实际调用工具完成任务，禁止编造任何信息。
+      整件事从头做到尾：需要多步就连续调用工具，不要中途停下来提问或汇报；某一步失败就换个办法再试。
+      工具失败或没有结果时，如实说“工具没有返回结果”。
+      全部做完后一次性用简洁中文汇报，只保留关键信息，不要闲聊，不要写代码。
